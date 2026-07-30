@@ -149,35 +149,106 @@ export class CommentsController {
   @ProjectScope('endpoint')
   @Post('endpoints/:id/comments-images')
   @ApiConsumes("multipart/form-data")
-  // @ApiBody({
-  //   schema: {
-  //     type: "object",
-  //     properties: {
-  //       content: {type: "string", example: "댓글 입력입니다."},
-  //       images: {type: "array", items: {type: "string", format: "binary"}},
-  //       // mentionedUserIds: { type: "array", items: { type: "number", nullable: true}, example: [3, 4]},
-  //       // mentionedEndpointIds: { type: "array", items: { type: "number", nullable: true}, example: [30]},
-  //       commentImageIds: { type: "array", items: {type: "number", nullable: true}, example: [1, null]},
-  //     },
-  //     required: ['content'],
-  //   }
-  // })
+  @ApiBody({ // 2. Swagger가 파일 선택 UI를 그리도록 스키마 정의
+    schema: {
+      type: 'object',
+      properties: {
+        content: { 
+          type: 'string', 
+          example: '댓글 입력입니다.' 
+        },
+        images: {
+          type: 'array',
+          items: {
+            type: 'string',
+            format: 'binary', 
+          },
+          description: '업로드할 이미지 파일 목록 (최대 5개)',
+        },
+        mentionedUserIds: {
+          type: 'array',
+          items: { type: 'number' },
+          example: [3, 4],
+        },
+        mentionedEndpointIds: {
+          type: 'array',
+          items: { type: 'number' },
+          example: [30],
+        },
+        commentImageIds: {
+          type: 'array',
+          items: { type: 'integer', nullable: true },
+          example: [1, null],
+          description: '기존 이미지 ID 목록 (신규 파일 순서에는 null 또는 -1)',
+        },
+      },
+      required: ['content'],
+    },
+  })
   @UseInterceptors(FilesInterceptor("images", 5, imageUploadOptions))
-  createCommentAddImages(
+  createCommentWithImages(
     @CurrentUser() user: AuthUser,
     @Param('id', ParseIntPipe) endpointId: number,
     @CurrentProjectId() projectId: number,
     @Body(new ValidationPipe({ transform: true })) dto: CreateCommentDto,
     @UploadedFiles() files?: Express.Multer.File[],
   ) {
-    console.log(dto);
-    return this.commentsService.createCommentAddImages(
+    return this.commentsService.createCommentWithImages(
       user.id,
       endpointId,
       projectId,
       dto,
       files 
     );
+  }
+
+  @ApiOperation({ summary: '댓글 수정 (작성자 본인)' })
+  @ProjectScope('comment')
+  @Patch('comments/:id/comments-images')
+  @ApiConsumes("multipart/form-data")
+  @ApiBody({ // 2. Swagger가 파일 선택 UI를 그리도록 스키마 정의
+    schema: {
+      type: 'object',
+      properties: {
+        content: { 
+          type: 'string', 
+          example: '댓글 입력입니다.' 
+        },
+        images: {
+          type: 'array',
+          items: {
+            type: 'string',
+            format: 'binary', 
+          },
+          description: '업로드할 이미지 파일 목록 (최대 5개)',
+        },
+        mentionedUserIds: {
+          type: 'array',
+          items: { type: 'number' },
+          example: [3, 4],
+        },
+        mentionedEndpointIds: {
+          type: 'array',
+          items: { type: 'number' },
+          example: [30],
+        },
+        commentImageIds: {
+          type: 'array',
+          items: { type: 'integer', nullable: true },
+          example: [1, null],
+          description: '기존 이미지 ID 목록 (신규 파일 순서에는 null 또는 -1)',
+        },
+      },
+      required: ['content'],
+    },
+  })
+  @UseInterceptors(FilesInterceptor("images", 5, imageUploadOptions))
+  updateCommentWithImages(
+    @CurrentUser() user: AuthUser,
+    @Param('id', ParseIntPipe) id: number,
+    @Body() dto: UpdateCommentDto,
+  ) {
+    return this.commentsService.updateCommentWithImages(user.id, id, dto);
   }
 
   // - comment / delete image

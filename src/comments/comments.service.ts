@@ -479,7 +479,7 @@ export class CommentsService {
   }
   
   // addImage azure image 업로드
-  async createCommentAddImages(
+  async createCommentWithImages(
     userId:number, 
     endpointId:number, 
     projectId: number, 
@@ -494,6 +494,8 @@ export class CommentsService {
 
     if (!files || files.length === 0) return comment;
     if (!dto.commentImageIds || dto.commentImageIds.length === 0) return comment;
+
+    // commentImage 파일 저장 
     await this.syncCommentImages(projectId, comment.id, dto.commentImageIds, files);
     
     
@@ -506,6 +508,45 @@ export class CommentsService {
     
     return comment;
       
+  }
+
+  // PATCH /comments/:id — 수정 (작성자 본인, content 만)
+  async updateCommentWithImages(
+    userId: number,
+    commentId: number,
+    dto: UpdateCommentDto,
+    files?: Array<Express.Multer.File>): Promise<Comment> {
+
+    //댓글 수정 
+    const comment = await this.updateComment(userId, commentId, dto);
+    
+    if (!comment || comment.id === null) {
+      throw new InternalServerErrorException(`댓글 저장 중 오류가 발생했습니다.\n 재시도 해주세요.`);
+    }
+  
+    const targetImg = await this.prisma.commentImage.findMany({
+      where:{
+        commentId: commentId, projectId: comment.projectId,
+      },
+      select:{
+        id: true,
+        path : true,
+        commentId : true,
+      },
+    });
+
+    if ((!files || files.length === 0) && 
+        (!targetImg || targetImg.length === 0) &&
+        (!dto.commentImageIds || dto.commentImageIds.length === 0) 
+    ) return comment;
+
+    console.log(files);
+
+
+    // commentImage 파일 저장 
+    await this.syncCommentImages(comment.projectId, comment.id, dto.commentImageIds ?? [], files ?? []);
+
+    return comment;
   }
 
 
@@ -551,12 +592,14 @@ export class CommentsService {
   private async syncCommentImages(
     projectId: number,
     commentId: number, 
-    commentImageIds: (number|null)[], 
+    commentImageIds: number[], 
     files: Array<Express.Multer.File> 
   ): Promise<CommentImage[]> {
     
+    console.log("commentImageIds", commentImageIds);
     // 1. 유지할 기존 이미지 id 목록
-    const keepIds = commentImageIds.filter((id): id is number => id !== null);
+    const keepIds = commentImageIds.filter((id): id is number => id !== null) ?? [];
+
     console.log("keepIds", keepIds);
     // 2. 현재 DB에 저장된 이미지 전체 조회 (blobName 포함해야 삭제 가능)
     const existingImages = await this.prisma.commentImage.findMany({
@@ -568,11 +611,12 @@ export class CommentsService {
     const imagesToDelete = existingImages.filter(
       (img) => !keepIds.includes(img.id),
     );
-console.log("imagesToDelete", imagesToDelete);
+    console.log("imagesToDelete", imagesToDelete);
     // 4. 유지되는 기존 이미지들의 파일명(originalName) 목록 (중복 체크용)
     const keptImages = existingImages.filter((img) => keepIds.includes(img.id));
     const keptFileNames = keptImages.map((img) => img.path); 
-    console.log(keptImages, keptFileNames)
+    console.log("keptImages", keptImages, "keptFileNames", keptFileNames)
+
     // 5. 업로드 파일 중 이미 존재하는 파일명은 skip, 나머지만 업로드
     const filesToUpload = files.filter(
       (file) => !keptFileNames.includes(file.originalname),
@@ -588,16 +632,21 @@ console.log("imagesToDelete", imagesToDelete);
     }
 
     // 6. Blob Storage에서 삭제 대상 파일들 삭제
-    await Promise.all(
-      imagesToDelete.map((img) => this.azureBlob.deletePublic(img.path))
-    );
+    if (imagesToDelete.length > 0) {
+      await Promise.all(
+        imagesToDelete.map((img) => this.azureBlob.deletePublic(img.path))
+      ); 
+    }
 
     // 7. 새 파일 업로드
-    const uploadResults = await Promise.all(
-      filesToUpload.map((file) =>
-        this.azureBlob.uploadPublic(file, projectId.toString())
-      ),
-    );
+    let uploadResults;
+    if (filesToUpload.length > 0) {
+      uploadResults = await Promise.all(
+        filesToUpload.map((file) =>
+          this.azureBlob.uploadPublic(file, projectId.toString())
+        ),
+      );
+    }
 
     // 8. DB 트랜잭션: 삭제 + 신규 삽입
     await this.prisma.$transaction([
@@ -608,8 +657,7 @@ console.log("imagesToDelete", imagesToDelete);
         data: uploadResults.map((result) => ({
             commentId,
             projectId,
-            blobName: result.blobName,
-            path: result.path,
+            path: result.blobName,
         })),
       }),
     ]);
